@@ -1188,6 +1188,67 @@ def test_torch_types_is_still_an_extension_point(monkeypatch):
     assert _to_numpy(_FakeTensor(array)) is array
 
 
+@pytest.mark.parametrize("case", ["vector", "scalar", "empty", "grad", "transpose"])
+def test_to_numpy_accepts_real_bfloat16_tensors(case):
+    torch = pytest.importorskip("torch")
+    tensor = torch.tensor([1.0, 2.5, -3.0], dtype=torch.bfloat16)
+    if case == "scalar":
+        tensor = tensor[0]
+    elif case == "empty":
+        tensor = tensor[:0]
+    elif case == "grad":
+        tensor.requires_grad_()
+    elif case == "transpose":
+        tensor = torch.arange(12, dtype=torch.bfloat16).reshape(3, 4).T
+        assert not tensor.is_contiguous()
+    original = tensor.detach().clone()
+    shape, stride = tensor.shape, tensor.stride()
+    requires_grad = tensor.requires_grad
+
+    result = _to_numpy(tensor)
+
+    assert result.dtype == np.float32
+    assert result.shape == tuple(shape)
+    np.testing.assert_array_equal(result, original.float().numpy())
+    assert tensor.dtype == torch.bfloat16
+    assert tensor.shape == shape
+    assert tensor.stride() == stride
+    assert tensor.requires_grad == requires_grad
+    assert torch.equal(tensor.detach(), original)
+
+
+@pytest.mark.parametrize(
+    "dtype,values",
+    [
+        ("float32", [1.25, -2.5]),
+        ("float64", [1.0 + 2**-40, -2.5]),
+        ("int64", [2**60 + 1, -(2**60 + 1)]),
+    ],
+)
+def test_to_numpy_preserves_real_tensor_dtypes_and_precision(dtype, values):
+    torch = pytest.importorskip("torch")
+    tensor = torch.tensor(values, dtype=getattr(torch, dtype))
+
+    result = _to_numpy(tensor)
+
+    assert result.dtype == np.dtype(dtype)
+    np.testing.assert_array_equal(result, np.array(values, dtype=dtype))
+
+
+@pytest.mark.parametrize("keyword", [False, True], ids=["positional", "keyword"])
+def test_line_accepts_bfloat16_tensors(capture_send, keyword):
+    torch = pytest.importorskip("torch")
+    tensor = torch.tensor([1.0, 2.5, -3.0], dtype=torch.bfloat16)
+
+    def call(client, values):
+        return client.line(Y=values) if keyword else client.line(values)
+
+    expected = capture_send(lambda client: call(client, tensor.float()))
+    actual = capture_send(lambda client: call(client, tensor))
+
+    assert actual == expected
+
+
 # ------------------------------------------------------------ _finite_range ----
 
 

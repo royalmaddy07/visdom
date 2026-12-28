@@ -930,7 +930,12 @@ def _to_numpy(a):
     if torch_types:
         kinds = tuple(torch_types) + kinds
     if kinds and isinstance(a, kinds):
-        return a.detach().cpu().numpy()
+        a = a.detach().cpu()
+        bfloat16 = getattr(sys.modules.get("torch"), "bfloat16", None)
+        if bfloat16 is not None and getattr(a, "dtype", None) == bfloat16:
+            # NumPy cannot represent bfloat16; float32 preserves its values.
+            a = a.float()
+        return a.numpy()
     return a
 
 
